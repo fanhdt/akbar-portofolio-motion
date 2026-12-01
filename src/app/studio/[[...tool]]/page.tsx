@@ -16,5 +16,7 @@ export const dynamic = "force-static";
 export { metadata, viewport } from "next-sanity/studio";
 
 export default function StudioPage() {
-  return <NextStudio config={config as any} />;
+  // Props di-spread lewat `any` karena tipe NextStudioProps (next-sanity 13 + sanity 5)
+  // gagal me-resolve `config` dari StudioProps di TypeScript, padahal jalan normal saat runtime.
+  return <NextStudio {...({ config } as any)} />;
 }

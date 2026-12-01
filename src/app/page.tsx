@@ -11,7 +11,9 @@ async function getAllProjects() {
     title,
     "slug": slug.current,
     category,
-    videoUrl
+    videoUrl,
+    galleryMode,
+    "teaserSegments": teaserSegments[] { start, duration }
   }`;
   const data = await client.fetch(query);
   return data;

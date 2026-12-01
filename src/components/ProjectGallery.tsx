@@ -2,14 +2,18 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, type Variants } from "framer-motion";
 import { getDriveSrcFromUrl } from "@/lib/video";
+import { DEFAULT_GALLERY_MODE, normalizeMode, type RawTeaserSegment } from "@/lib/teaser";
+import TeaserVideo from "./TeaserVideo";
 
 interface Project {
   title: string;
   slug: string;
   category: string;
   videoUrl: string;
+  galleryMode?: string | null;
+  teaserSegments?: RawTeaserSegment[] | null;
 }
 
 interface ProjectGalleryProps {
@@ -54,7 +58,7 @@ function getEmbedUrl(url: string) {
   return url;
 }
 
-function ProjectVideoThumb({ title, videoUrl }: { title: string; videoUrl: string }) {
+function ProjectVideoThumb({ title, videoUrl, mode, teaserSegments }: { title: string; videoUrl: string; mode?: string | null; teaserSegments?: RawTeaserSegment[] | null }) {
   const [isReady, setIsReady] = useState(false);
   const driveSrc = getDriveSrcFromUrl(videoUrl);
   const embedUrl = driveSrc ? "" : getEmbedUrl(videoUrl);
@@ -65,7 +69,19 @@ function ProjectVideoThumb({ title, videoUrl }: { title: string; videoUrl: strin
     return () => clearTimeout(timer);
   }, [embedUrl]);
 
-  // Link Google Drive -> video native, tanpa logo/tombol YouTube
+  // Link Google Drive + mode Teaser -> potongan-potongan pendek berurutan
+  if (driveSrc && normalizeMode(mode, DEFAULT_GALLERY_MODE) === "teaser") {
+    return (
+      <div className="aspect-video w-full bg-black overflow-hidden relative">
+        <motion.div className="w-full h-full" initial={false} whileHover={{ scale: 1.08 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}>
+          <TeaserVideo src={driveSrc} segments={teaserSegments} ariaLabel={title} className="w-full h-full object-cover" />
+        </motion.div>
+        <div className="absolute inset-0 bg-transparent z-10" />
+      </div>
+    );
+  }
+
+  // Link Google Drive + mode Full -> video utuh yang di-loop, tanpa logo/tombol YouTube
   if (driveSrc) {
     return (
       <div className="aspect-video w-full bg-black overflow-hidden relative">
@@ -120,7 +136,7 @@ const FILTERS = [
 
 // Reveal satu-satu pakai delay manual berdasarkan index (lebih reliable
 // daripada staggerChildren saat tiap card pakai whileInView sendiri)
-const cardVariants = {
+const cardVariants: Variants = {
   hidden: {
     opacity: 0,
     y: 32,
@@ -151,7 +167,7 @@ function ProjectCard({ project, index }: { project: Project; index: number }) {
         </div>
 
         <div className="overflow-hidden">
-          <ProjectVideoThumb title={project.title} videoUrl={project.videoUrl} />
+          <ProjectVideoThumb title={project.title} videoUrl={project.videoUrl} mode={project.galleryMode} teaserSegments={project.teaserSegments} />
         </div>
 
         {/* Judul dengan garis bawah yang "tumbuh" dari kiri saat hover */}

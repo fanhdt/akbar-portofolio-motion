@@ -16,6 +16,8 @@ async function getProjectDetail(slug: string) {
     director,
     motionDesign,
     videoUrl,
+    detailMode,
+    "teaserSegments": teaserSegments[] { start, duration },
     description,
     category,
     "slug": slug.current,
@@ -49,7 +51,7 @@ export default async function ProjectDetailPage({ params }: ProjectProps) {
       </main>
 
       {/* Section 2: Pemutar Video Utama */}
-      <ProjectVideoSection videoUrl={project.videoUrl} />
+      <ProjectVideoSection videoUrl={project.videoUrl} mode={project.detailMode} teaserSegments={project.teaserSegments} />
 
       <main className="px-6 md:px-16">
         {/* Section 3: Styleframes - video clip manual / gambar manual / auto-loop YouTube */}

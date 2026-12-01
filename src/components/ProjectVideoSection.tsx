@@ -4,10 +4,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { YTPlayerLike, VimeoPlayerLike } from "@/types/video-players";
 import DrivePlayer from "./DrivePlayer";
+import TeaserVideo from "./TeaserVideo";
 import { getDriveSrcFromUrl } from "@/lib/video";
+import { DEFAULT_DETAIL_MODE, normalizeMode, type RawTeaserSegment } from "@/lib/teaser";
 
 interface ProjectVideoSectionProps {
   videoUrl?: string;
+  /** "full" = pemutar lengkap, "teaser" = potongan pendek tanpa kontrol (hanya untuk link Drive) */
+  mode?: string | null;
+  teaserSegments?: RawTeaserSegment[] | null;
 }
 
 type Platform = "youtube" | "vimeo" | null;
@@ -51,14 +56,21 @@ function loadScript(src: string, isLoadedCheck: () => boolean): Promise<void> {
  * Kalau link-nya Google Drive -> pakai pemutar native (tanpa watermark/tombol YouTube).
  * Selain itu tetap pakai pemutar YouTube/Vimeo seperti sebelumnya.
  */
-export default function ProjectVideoSection({ videoUrl }: ProjectVideoSectionProps) {
+export default function ProjectVideoSection({ videoUrl, mode, teaserSegments }: ProjectVideoSectionProps) {
   const driveSrc = getDriveSrcFromUrl(videoUrl);
 
   if (driveSrc) {
+    const isTeaser = normalizeMode(mode, DEFAULT_DETAIL_MODE) === "teaser";
     return (
       <section className="w-full bg-white px-4 md:px-16 py-8 md:py-12">
         <div className="w-full mx-auto">
-          <DrivePlayer src={driveSrc} />
+          {isTeaser ? (
+            <div className="w-full aspect-video bg-black overflow-hidden">
+              <TeaserVideo src={driveSrc} segments={teaserSegments} className="w-full h-full object-cover" />
+            </div>
+          ) : (
+            <DrivePlayer src={driveSrc} />
+          )}
         </div>
       </section>
     );

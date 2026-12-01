@@ -42,6 +42,70 @@ export default {
       type: "url",
       validation: (Rule: any) => Rule.required(),
     },
+    // ➕ Mode tampilan video: Full (utuh) atau Teaser (potongan-potongan pendek).
+    // Berlaku untuk video Google Drive. Link YouTube/Vimeo tetap tampil seperti biasa.
+    {
+      name: "galleryMode",
+      title: "Mode Video di Gallery (halaman depan)",
+      description: "Teaser = potongan pendek berurutan yang bikin penasaran. Full = video diputar utuh (loop).",
+      type: "string",
+      options: {
+        list: [
+          { title: "Teaser (potongan pendek)", value: "teaser" },
+          { title: "Full (video utuh)", value: "full" },
+        ],
+        layout: "radio",
+      },
+      initialValue: "teaser",
+    },
+    {
+      name: "detailMode",
+      title: "Mode Video di Halaman Project (saat diklik)",
+      description: "Full = pemutar lengkap dengan kontrol. Teaser = hanya potongan pendek, tanpa kontrol.",
+      type: "string",
+      options: {
+        list: [
+          { title: "Full (video utuh + kontrol)", value: "full" },
+          { title: "Teaser (potongan pendek)", value: "teaser" },
+        ],
+        layout: "radio",
+      },
+      initialValue: "full",
+    },
+    {
+      name: "teaserSegments",
+      title: "Potongan Teaser (opsional)",
+      description: "Pilih bagian video yang mau ditampilkan di mode Teaser, diputar berurutan lalu diulang. Kosongkan kalau mau otomatis (5 potongan pendek tersebar di sepanjang video).",
+      type: "array",
+      hidden: ({ document }: any) => document?.galleryMode === "full" && document?.detailMode === "full",
+      of: [
+        {
+          type: "object",
+          name: "segment",
+          fields: [
+            {
+              name: "start",
+              title: "Mulai di detik ke-",
+              type: "number",
+              validation: (Rule: any) => Rule.required().min(0),
+            },
+            {
+              name: "duration",
+              title: "Lama potongan (detik)",
+              type: "number",
+              initialValue: 1.5,
+              validation: (Rule: any) => Rule.min(0.3).max(10),
+            },
+          ],
+          preview: {
+            select: { start: "start", duration: "duration" },
+            prepare({ start, duration }: any) {
+              return { title: `Mulai detik ${start ?? 0}`, subtitle: `${duration ?? 1.5} detik` };
+            },
+          },
+        },
+      ],
+    },
     {
       name: "description",
       title: "Deskripsi Project",

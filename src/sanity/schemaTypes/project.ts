@@ -37,7 +37,8 @@ export default {
     },
     {
       name: "videoUrl",
-      title: "Link Video (YouTube/Vimeo)",
+      title: "Link Video (Google Drive / YouTube / Vimeo)",
+      description: "Disarankan Google Drive: tanpa watermark & tombol YouTube. Share file sebagai 'Anyone with the link', lalu tempel link-nya (format .../file/d/ID/view).",
       type: "url",
       validation: (Rule: any) => Rule.required(),
     },

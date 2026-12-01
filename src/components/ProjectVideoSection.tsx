@@ -3,6 +3,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { YTPlayerLike, VimeoPlayerLike } from "@/types/video-players";
+import DrivePlayer from "./DrivePlayer";
+import { getDriveSrcFromUrl } from "@/lib/video";
 
 interface ProjectVideoSectionProps {
   videoUrl?: string;
@@ -45,7 +47,27 @@ function loadScript(src: string, isLoadedCheck: () => boolean): Promise<void> {
   });
 }
 
+/**
+ * Kalau link-nya Google Drive -> pakai pemutar native (tanpa watermark/tombol YouTube).
+ * Selain itu tetap pakai pemutar YouTube/Vimeo seperti sebelumnya.
+ */
 export default function ProjectVideoSection({ videoUrl }: ProjectVideoSectionProps) {
+  const driveSrc = getDriveSrcFromUrl(videoUrl);
+
+  if (driveSrc) {
+    return (
+      <section className="w-full bg-white px-4 md:px-16 py-8 md:py-12">
+        <div className="w-full mx-auto">
+          <DrivePlayer src={driveSrc} />
+        </div>
+      </section>
+    );
+  }
+
+  return <EmbeddedVideoSection videoUrl={videoUrl} />;
+}
+
+function EmbeddedVideoSection({ videoUrl }: ProjectVideoSectionProps) {
   const { platform, id } = videoUrl ? parseVideo(videoUrl) : { platform: null, id: null };
 
   const containerRef = useRef<HTMLDivElement>(null);

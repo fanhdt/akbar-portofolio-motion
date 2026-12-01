@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
+import { getDriveSrcFromUrl } from "@/lib/video";
 
 interface Project {
   title: string;
@@ -55,13 +56,37 @@ function getEmbedUrl(url: string) {
 
 function ProjectVideoThumb({ title, videoUrl }: { title: string; videoUrl: string }) {
   const [isReady, setIsReady] = useState(false);
-  const embedUrl = getEmbedUrl(videoUrl);
+  const driveSrc = getDriveSrcFromUrl(videoUrl);
+  const embedUrl = driveSrc ? "" : getEmbedUrl(videoUrl);
 
   useEffect(() => {
     if (!embedUrl) return;
     const timer = setTimeout(() => setIsReady(true), 2500);
     return () => clearTimeout(timer);
   }, [embedUrl]);
+
+  // Link Google Drive -> video native, tanpa logo/tombol YouTube
+  if (driveSrc) {
+    return (
+      <div className="aspect-video w-full bg-black overflow-hidden relative">
+        <motion.video
+          src={driveSrc}
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="metadata"
+          aria-label={title}
+          tabIndex={-1}
+          className="w-full h-full object-cover pointer-events-none select-none"
+          initial={false}
+          whileHover={{ scale: 1.08 }}
+          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+        />
+        <div className="absolute inset-0 bg-transparent z-10" />
+      </div>
+    );
+  }
 
   return (
     <div className="aspect-video w-full bg-black overflow-hidden relative flex items-center justify-center text-neutral-700">

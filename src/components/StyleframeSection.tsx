@@ -1,6 +1,8 @@
 // src/components/StyleframesSection.tsx
 import Image from "next/image";
 import AutoLoopClip from "./AutoLoopClip";
+import DriveLoopClip from "./DriveLoopClip";
+import { getDriveSrcFromUrl } from "@/lib/video";
 
 interface ImageFrame {
   url: string;
@@ -31,7 +33,8 @@ export default function StyleframesSection({ styleframes, highlightClips, videoU
   const hasManualClips = highlightClips && highlightClips.length > 0;
   const hasManualImages = !hasManualClips && styleframes && styleframes.length > 0;
   const youtubeId = getYoutubeId(videoUrl);
-  const canAutoLoop = !hasManualClips && !hasManualImages && youtubeId;
+  const driveSrc = getDriveSrcFromUrl(videoUrl);
+  const canAutoLoop = !hasManualClips && !hasManualImages && (youtubeId || driveSrc);
 
   if (!hasManualClips && !hasManualImages && !canAutoLoop) return null;
 
@@ -59,8 +62,9 @@ export default function StyleframesSection({ styleframes, highlightClips, videoU
             </div>
           ))}
 
-        {/* Prioritas 3: auto-loop dari video YouTube di beberapa timestamp */}
-        {canAutoLoop && AUTO_LOOP_FRACTIONS.map((fraction, i) => <AutoLoopClip key={i} videoId={youtubeId!} startFraction={fraction} loopDuration={3} />)}
+        {/* Prioritas 3: auto-loop dari video utama di beberapa timestamp (Drive atau YouTube) */}
+        {canAutoLoop && driveSrc && AUTO_LOOP_FRACTIONS.map((fraction, i) => <DriveLoopClip key={i} src={driveSrc} startFraction={fraction} loopDuration={3} />)}
+        {canAutoLoop && !driveSrc && youtubeId && AUTO_LOOP_FRACTIONS.map((fraction, i) => <AutoLoopClip key={i} videoId={youtubeId} startFraction={fraction} loopDuration={3} />)}
       </div>
     </section>
   );

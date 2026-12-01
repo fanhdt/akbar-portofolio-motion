@@ -42,6 +42,14 @@ export default {
       type: "url",
       validation: (Rule: any) => Rule.required(),
     },
+    // ➕ Video ringan khusus gallery (opsional) supaya halaman depan tidak berat.
+    {
+      name: "galleryVideoUrl",
+      title: "Link Video Ringan untuk Gallery (opsional)",
+      description:
+        "Versi kecil dari video yang sama (disarankan 540p, tanpa suara, di bawah ±10 MB) khusus untuk halaman depan. Kosongkan kalau mau memakai Link Video utama. Pastikan isinya video yang sama dengan durasi yang sama, supaya detik di 'Potongan Teaser' tetap cocok.",
+      type: "url",
+    },
     // ➕ Mode tampilan video: Full (utuh) atau Teaser (potongan-potongan pendek).
     // Berlaku untuk video Google Drive. Link YouTube/Vimeo tetap tampil seperti biasa.
     {

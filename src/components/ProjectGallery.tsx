@@ -12,6 +12,8 @@ interface Project {
   slug: string;
   category: string;
   videoUrl: string;
+  /** Versi ringan khusus gallery (opsional). Kalau kosong dipakai videoUrl. */
+  galleryVideoUrl?: string | null;
   galleryMode?: string | null;
   teaserSegments?: RawTeaserSegment[] | null;
 }
@@ -167,7 +169,7 @@ function ProjectCard({ project, index }: { project: Project; index: number }) {
         </div>
 
         <div className="overflow-hidden">
-          <ProjectVideoThumb title={project.title} videoUrl={project.videoUrl} mode={project.galleryMode} teaserSegments={project.teaserSegments} />
+          <ProjectVideoThumb title={project.title} videoUrl={project.galleryVideoUrl || project.videoUrl} mode={project.galleryMode} teaserSegments={project.teaserSegments} />
         </div>
 
         {/* Judul dengan garis bawah yang "tumbuh" dari kiri saat hover */}

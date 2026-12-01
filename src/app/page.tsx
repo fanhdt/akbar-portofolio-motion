@@ -12,6 +12,7 @@ async function getAllProjects() {
     "slug": slug.current,
     category,
     videoUrl,
+    galleryVideoUrl,
     galleryMode,
     "teaserSegments": teaserSegments[] { start, duration }
   }`;

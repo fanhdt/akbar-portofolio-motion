@@ -21,12 +21,16 @@ export function getDriveId(url?: string | null): string | null {
 }
 
 /**
- * URL stream langsung (tanpa UI Drive / watermark) untuk dipakai di <video src>.
- * confirm=t melewati halaman "virus scan" untuk file besar.
+ * URL stream (tanpa UI Drive / watermark) untuk dipakai di <video src>.
+ * Lewat route server /api/drive/[id] supaya tidak kena blokir hotlink Google
+ * dan seek (Range) tetap jalan. Lihat src/app/api/drive/[id]/route.ts.
  * Syarat: file di Drive harus di-share "Anyone with the link" (Viewer).
+ *
+ * Mau pakai link Drive langsung dari browser (tanpa server)? Ganti return-nya ke:
+ * `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`
  */
 export function getDriveVideoSrc(id: string): string {
-  return `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
+  return `/api/drive/${id}`;
 }
 
 /** Shortcut: dari link apa pun -> URL stream, atau null kalau bukan link Drive. */

@@ -1,0 +1,612 @@
+From 539642fec199d547ca4720e10b6c9bcd45811f21 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 18:02:15 +0700
+Subject: [PATCH] Support Google Drive videos: native autoplay player with
+ auto-hiding controls
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JknA1FEWXtka7DJVKcE2a2
+---
+ src/components/DriveLoopClip.tsx        |  52 ++++
+ src/components/DrivePlayer.tsx          | 300 ++++++++++++++++++++++++
+ src/components/ProjectGallery.tsx       |  27 ++-
+ src/components/ProjectRecomendation.tsx |  14 +-
+ src/components/ProjectVideoSection.tsx  |  22 ++
+ src/components/StyleframeSection.tsx    |  10 +-
+ src/lib/video.ts                        |  36 +++
+ src/sanity/schemaTypes/project.ts       |   3 +-
+ 8 files changed, 458 insertions(+), 6 deletions(-)
+ create mode 100644 src/components/DriveLoopClip.tsx
+ create mode 100644 src/components/DrivePlayer.tsx
+ create mode 100644 src/lib/video.ts
+
+diff --git a/src/components/DriveLoopClip.tsx b/src/components/DriveLoopClip.tsx
+new file mode 100644
+index 0000000..b73100a
+--- /dev/null
++++ b/src/components/DriveLoopClip.tsx
+@@ -0,0 +1,52 @@
++"use client";
++
++import { useEffect, useRef } from "react";
++
++interface DriveLoopClipProps {
++  src: string;
++  /** Posisi mulai loop, dalam persen durasi video (0-1) */
++  startFraction: number;
++  /** Panjang loop dalam detik */
++  loopDuration?: number;
++}
++
++/**
++ * Versi Google Drive dari AutoLoopClip: memutar potongan pendek (loop)
++ * dari video utama, dimulai dari persentase durasi tertentu.
++ */
++export default function DriveLoopClip({ src, startFraction, loopDuration = 3 }: DriveLoopClipProps) {
++  const videoRef = useRef<HTMLVideoElement>(null);
++  const startRef = useRef(0);
++
++  useEffect(() => {
++    const v = videoRef.current;
++    if (!v) return;
++
++    const onLoadedMetadata = () => {
++      startRef.current = Math.max(1, (v.duration || 0) * startFraction);
++      v.currentTime = startRef.current;
++      v.play().catch(() => {});
++    };
++
++    const onTimeUpdate = () => {
++      if (v.currentTime >= startRef.current + loopDuration || v.currentTime < startRef.current - 0.5) {
++        v.currentTime = startRef.current;
++      }
++    };
++
++    v.addEventListener("loadedmetadata", onLoadedMetadata);
++    v.addEventListener("timeupdate", onTimeUpdate);
++    if (v.readyState >= 1) onLoadedMetadata();
++
++    return () => {
++      v.removeEventListener("loadedmetadata", onLoadedMetadata);
++      v.removeEventListener("timeupdate", onTimeUpdate);
++    };
++  }, [src, startFraction, loopDuration]);
++
++  return (
++    <div className="relative w-full aspect-video bg-black overflow-hidden">
++      <video ref={videoRef} src={src} autoPlay muted playsInline preload="auto" tabIndex={-1} className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none" />
++    </div>
++  );
++}
+diff --git a/src/components/DrivePlayer.tsx b/src/components/DrivePlayer.tsx
+new file mode 100644
+index 0000000..df951ac
+--- /dev/null
++++ b/src/components/DrivePlayer.tsx
+@@ -0,0 +1,300 @@
++"use client";
++
++import { useCallback, useEffect, useRef, useState } from "react";
++
++interface DrivePlayerProps {
++  src: string;
++}
++
++/** Waktu (ms) tanpa gerakan mouse/sentuhan sebelum kontrol disembunyikan */
++const IDLE_HIDE_MS = 2500;
++
++function formatTime(seconds: number): string {
++  if (!isFinite(seconds) || seconds < 0) return "0:00";
++  const m = Math.floor(seconds / 60);
++  const s = Math.floor(seconds % 60);
++  return `${m}:${s.toString().padStart(2, "0")}`;
++}
++
++type FullscreenEl = HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> };
++type FullscreenDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> };
++type IOSVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
++
++/**
++ * Pemutar video native untuk file Google Drive.
++ * - Autoplay (muted, sesuai aturan browser), loop
++ * - Tanpa logo/tombol YouTube maupun UI Drive
++ * - Kontrol custom (play, seek, mute/volume, fullscreen) yang otomatis
++ *   menghilang saat idle dan muncul lagi saat mouse/sentuhan bergerak
++ */
++export default function DrivePlayer({ src }: DrivePlayerProps) {
++  const wrapperRef = useRef<HTMLDivElement>(null);
++  const videoRef = useRef<HTMLVideoElement>(null);
++  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
++  const rafRef = useRef<number | null>(null);
++
++  const [isPlaying, setIsPlaying] = useState(false);
++  const [isMuted, setIsMuted] = useState(true);
++  const [volume, setVolume] = useState(1);
++  const [currentTime, setCurrentTime] = useState(0);
++  const [duration, setDuration] = useState(0);
++  const [isSeeking, setIsSeeking] = useState(false);
++  const [isFullscreen, setIsFullscreen] = useState(false);
++  const [controlsVisible, setControlsVisible] = useState(true);
++  const [isBuffering, setIsBuffering] = useState(true);
++  const [hasError, setHasError] = useState(false);
++
++  /* ---------- tampil / sembunyi kontrol ---------- */
++  const scheduleHide = useCallback(() => {
++    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
++    hideTimerRef.current = setTimeout(() => {
++      if (videoRef.current && !videoRef.current.paused) setControlsVisible(false);
++    }, IDLE_HIDE_MS);
++  }, []);
++
++  const showControls = useCallback(() => {
++    setControlsVisible(true);
++    scheduleHide();
++  }, [scheduleHide]);
++
++  useEffect(() => {
++    return () => {
++      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
++    };
++  }, []);
++
++  /* ---------- sinkron progress (smooth pakai rAF) ---------- */
++  useEffect(() => {
++    const tick = () => {
++      const v = videoRef.current;
++      if (v && !isSeeking) setCurrentTime(v.currentTime);
++      rafRef.current = requestAnimationFrame(tick);
++    };
++    rafRef.current = requestAnimationFrame(tick);
++    return () => {
++      if (rafRef.current) cancelAnimationFrame(rafRef.current);
++    };
++  }, [isSeeking]);
++
++  /* ---------- status fullscreen ---------- */
++  useEffect(() => {
++    const onChange = () => {
++      const doc = document as FullscreenDoc;
++      setIsFullscreen(!!(document.fullscreenElement || doc.webkitFullscreenElement));
++    };
++    document.addEventListener("fullscreenchange", onChange);
++    document.addEventListener("webkitfullscreenchange", onChange);
++    return () => {
++      document.removeEventListener("fullscreenchange", onChange);
++      document.removeEventListener("webkitfullscreenchange", onChange);
++    };
++  }, []);
++
++  /* ---------- aksi ---------- */
++  const togglePlay = () => {
++    const v = videoRef.current;
++    if (!v) return;
++    if (v.paused) v.play().catch(() => {});
++    else v.pause();
++  };
++
++  const toggleMute = () => {
++    const v = videoRef.current;
++    if (!v) return;
++    if (v.muted || v.volume === 0) {
++      v.muted = false;
++      if (v.volume === 0) v.volume = 0.5;
++    } else {
++      v.muted = true;
++    }
++  };
++
++  const handleVolumeChange = (value: number) => {
++    const v = videoRef.current;
++    if (!v) return;
++    v.volume = value;
++    v.muted = value === 0;
++  };
++
++  const handleSeek = (value: number) => {
++    const v = videoRef.current;
++    if (!v) return;
++    v.currentTime = value;
++    setCurrentTime(value);
++  };
++
++  const toggleFullscreen = () => {
++    const wrapper = wrapperRef.current as FullscreenEl | null;
++    const video = videoRef.current as IOSVideo | null;
++    const doc = document as FullscreenDoc;
++    if (!wrapper || !video) return;
++
++    if (document.fullscreenElement || doc.webkitFullscreenElement) {
++      (document.exitFullscreen?.() ?? doc.webkitExitFullscreen?.())?.catch?.(() => {});
++      return;
++    }
++
++    if (wrapper.requestFullscreen) wrapper.requestFullscreen().catch(() => {});
++    else if (wrapper.webkitRequestFullscreen) wrapper.webkitRequestFullscreen();
++    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone Safari
++  };
++
++  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
++    if ((e.target as HTMLElement).tagName === "INPUT") return;
++    const v = videoRef.current;
++    if (!v) return;
++    switch (e.key) {
++      case " ":
++      case "k":
++        e.preventDefault();
++        togglePlay();
++        break;
++      case "m":
++        toggleMute();
++        break;
++      case "f":
++        toggleFullscreen();
++        break;
++      case "ArrowLeft":
++        v.currentTime = Math.max(0, v.currentTime - 5);
++        break;
++      case "ArrowRight":
++        v.currentTime = Math.min(v.duration || 0, v.currentTime + 5);
++        break;
++      default:
++        return;
++    }
++    showControls();
++  };
++
++  const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
++  const showUi = controlsVisible || !isPlaying;
++
++  return (
++    <div
++      ref={wrapperRef}
++      tabIndex={0}
++      onKeyDown={handleKeyDown}
++      onMouseMove={showControls}
++      onMouseLeave={() => isPlaying && setControlsVisible(false)}
++      onTouchStart={showControls}
++      className={`relative w-full bg-black overflow-hidden outline-none select-none ${isFullscreen ? "h-full" : "aspect-video"} ${showUi ? "" : "cursor-none"}`}
++    >
++      <video
++        ref={videoRef}
++        src={src}
++        autoPlay
++        muted
++        loop
++        playsInline
++        preload="auto"
++        disablePictureInPicture
++        controlsList="nodownload noremoteplayback"
++        onContextMenu={(e) => e.preventDefault()}
++        onClick={() => {
++          togglePlay();
++          showControls();
++        }}
++        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
++        onDurationChange={(e) => setDuration(e.currentTarget.duration)}
++        onPlay={() => {
++          setIsPlaying(true);
++          scheduleHide();
++        }}
++        onPause={() => {
++          setIsPlaying(false);
++          setControlsVisible(true);
++        }}
++        onWaiting={() => setIsBuffering(true)}
++        onCanPlay={() => setIsBuffering(false)}
++        onPlaying={() => setIsBuffering(false)}
++        onVolumeChange={(e) => {
++          setIsMuted(e.currentTarget.muted);
++          setVolume(e.currentTarget.volume);
++        }}
++        onError={() => setHasError(true)}
++        className="w-full h-full object-contain bg-black"
++      />
++
++      {/* Loading spinner */}
++      {isBuffering && !hasError && (
++        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
++          <div className="w-8 h-8 rounded-full border-2 border-white/30 border-t-white animate-spin" />
++        </div>
++      )}
++
++      {/* Error state */}
++      {hasError && (
++        <div className="absolute inset-0 flex items-center justify-center text-center px-6 text-sm text-white/80">
++          Video tidak bisa dimuat. Pastikan file di Google Drive di-share &quot;Anyone with the link&quot;.
++        </div>
++      )}
++
++      {/* Kontrol bawah — hilang otomatis saat idle */}
++      <div
++        className={`absolute bottom-0 left-0 right-0 px-4 py-3 bg-gradient-to-t from-black/70 to-transparent flex items-center gap-3 transition-opacity duration-300 ${showUi ? "opacity-100" : "opacity-0 pointer-events-none"}`}
++        onClick={(e) => e.stopPropagation()}
++      >
++        <button onClick={togglePlay} aria-label={isPlaying ? "Pause" : "Play"} className="text-white shrink-0 hover:scale-110 transition-transform">
++          {isPlaying ? (
++            <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6">
++              <rect x="6" y="5" width="4" height="14" />
++              <rect x="14" y="5" width="4" height="14" />
++            </svg>
++          ) : (
++            <svg viewBox="0 0 24 24" fill="currentColor" className="w-6 h-6">
++              <path d="M8 5v14l11-7z" />
++            </svg>
++          )}
++        </button>
++
++        <span className="text-white text-xs tabular-nums shrink-0 w-9">{formatTime(currentTime)}</span>
++
++        <input
++          type="range"
++          min={0}
++          max={duration || 0}
++          step={0.05}
++          value={currentTime}
++          onChange={(e) => handleSeek(Number(e.target.value))}
++          onMouseDown={() => setIsSeeking(true)}
++          onMouseUp={() => setIsSeeking(false)}
++          onTouchStart={() => setIsSeeking(true)}
++          onTouchEnd={() => setIsSeeking(false)}
++          aria-label="Seek"
++          className="flex-1 h-1 accent-white cursor-pointer"
++          style={{ background: `linear-gradient(to right, white ${progressPercent}%, rgba(255,255,255,0.3) ${progressPercent}%)` }}
++        />
++
++        <span className="text-white text-xs tabular-nums shrink-0 w-9">{formatTime(duration)}</span>
++
++        <div className="flex items-center gap-2 shrink-0">
++          <button onClick={toggleMute} aria-label={isMuted ? "Unmute" : "Mute"} className="text-white hover:scale-110 transition-transform">
++            {isMuted || volume === 0 ? (
++              <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
++                <path d="M3 9v6h4l5 5V4L7 9H3zm15.5 3l2.5-2.5-1.41-1.41L17.59 12l-2.5-2.5-1.41 1.41L16.18 13l-2.5 2.5 1.41 1.41 2.5-2.5 2.5 2.5 1.41-1.41-2.5-2.5z" />
++              </svg>
++            ) : (
++              <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
++                <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 8v8a4.5 4.5 0 002.5-4zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
++              </svg>
++            )}
++          </button>
++          <input type="range" min={0} max={1} step={0.01} value={isMuted ? 0 : volume} onChange={(e) => handleVolumeChange(Number(e.target.value))} aria-label="Volume" className="w-16 h-1 accent-white cursor-pointer hidden sm:block" />
++        </div>
++
++        <button onClick={toggleFullscreen} aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"} className="text-white shrink-0 hover:scale-110 transition-transform">
++          {isFullscreen ? (
++            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
++              <path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" />
++            </svg>
++          ) : (
++            <svg viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
++              <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
++            </svg>
++          )}
++        </button>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/ProjectGallery.tsx b/src/components/ProjectGallery.tsx
+index ba0478b..6acce44 100644
+--- a/src/components/ProjectGallery.tsx
++++ b/src/components/ProjectGallery.tsx
+@@ -3,6 +3,7 @@
+ import { useEffect, useState } from "react";
+ import Link from "next/link";
+ import { motion, AnimatePresence } from "framer-motion";
++import { getDriveSrcFromUrl } from "@/lib/video";
+ 
+ interface Project {
+   title: string;
+@@ -55,7 +56,8 @@ function getEmbedUrl(url: string) {
+ 
+ function ProjectVideoThumb({ title, videoUrl }: { title: string; videoUrl: string }) {
+   const [isReady, setIsReady] = useState(false);
+-  const embedUrl = getEmbedUrl(videoUrl);
++  const driveSrc = getDriveSrcFromUrl(videoUrl);
++  const embedUrl = driveSrc ? "" : getEmbedUrl(videoUrl);
+ 
+   useEffect(() => {
+     if (!embedUrl) return;
+@@ -63,6 +65,29 @@ function ProjectVideoThumb({ title, videoUrl }: { title: string; videoUrl: strin
+     return () => clearTimeout(timer);
+   }, [embedUrl]);
+ 
++  // Link Google Drive -> video native, tanpa logo/tombol YouTube
++  if (driveSrc) {
++    return (
++      <div className="aspect-video w-full bg-black overflow-hidden relative">
++        <motion.video
++          src={driveSrc}
++          autoPlay
++          loop
++          muted
++          playsInline
++          preload="metadata"
++          aria-label={title}
++          tabIndex={-1}
++          className="w-full h-full object-cover pointer-events-none select-none"
++          initial={false}
++          whileHover={{ scale: 1.08 }}
++          transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
++        />
++        <div className="absolute inset-0 bg-transparent z-10" />
++      </div>
++    );
++  }
++
+   return (
+     <div className="aspect-video w-full bg-black overflow-hidden relative flex items-center justify-center text-neutral-700">
+       {embedUrl ? (
+diff --git a/src/components/ProjectRecomendation.tsx b/src/components/ProjectRecomendation.tsx
+index 0aee92c..8018dd2 100644
+--- a/src/components/ProjectRecomendation.tsx
++++ b/src/components/ProjectRecomendation.tsx
+@@ -3,6 +3,7 @@
+ 
+ import { useEffect, useState } from "react";
+ import Link from "next/link";
++import { getDriveSrcFromUrl } from "@/lib/video";
+ 
+ interface RecommendationItem {
+   title: string;
+@@ -59,7 +60,8 @@ function getEmbedUrl(url?: string) {
+  */
+ function RecommendationVideoThumb({ title, videoUrl }: { title: string; videoUrl?: string }) {
+   const [isReady, setIsReady] = useState(false);
+-  const embedUrl = getEmbedUrl(videoUrl);
++  const driveSrc = getDriveSrcFromUrl(videoUrl);
++  const embedUrl = driveSrc ? "" : getEmbedUrl(videoUrl);
+ 
+   useEffect(() => {
+     if (!embedUrl) return;
+@@ -67,6 +69,16 @@ function RecommendationVideoThumb({ title, videoUrl }: { title: string; videoUrl
+     return () => clearTimeout(timer);
+   }, [embedUrl]);
+ 
++  // Link Google Drive -> video native, tanpa logo/tombol YouTube
++  if (driveSrc) {
++    return (
++      <div className="aspect-video w-full bg-black overflow-hidden mb-3 relative">
++        <video src={driveSrc} autoPlay loop muted playsInline preload="metadata" aria-label={title} tabIndex={-1} className="w-full h-full object-cover pointer-events-none select-none" />
++        <div className="absolute inset-0 bg-transparent z-10" />
++      </div>
++    );
++  }
++
+   return (
+     <div className="aspect-video w-full bg-black overflow-hidden mb-3 relative flex items-center justify-center text-neutral-600">
+       {embedUrl ? (
+diff --git a/src/components/ProjectVideoSection.tsx b/src/components/ProjectVideoSection.tsx
+index a7e579d..b568634 100644
+--- a/src/components/ProjectVideoSection.tsx
++++ b/src/components/ProjectVideoSection.tsx
+@@ -3,6 +3,8 @@
+ 
+ import { useEffect, useRef, useState } from "react";
+ import type { YTPlayerLike, VimeoPlayerLike } from "@/types/video-players";
++import DrivePlayer from "./DrivePlayer";
++import { getDriveSrcFromUrl } from "@/lib/video";
+ 
+ interface ProjectVideoSectionProps {
+   videoUrl?: string;
+@@ -45,7 +47,27 @@ function loadScript(src: string, isLoadedCheck: () => boolean): Promise<void> {
+   });
+ }
+ 
++/**
++ * Kalau link-nya Google Drive -> pakai pemutar native (tanpa watermark/tombol YouTube).
++ * Selain itu tetap pakai pemutar YouTube/Vimeo seperti sebelumnya.
++ */
+ export default function ProjectVideoSection({ videoUrl }: ProjectVideoSectionProps) {
++  const driveSrc = getDriveSrcFromUrl(videoUrl);
++
++  if (driveSrc) {
++    return (
++      <section className="w-full bg-white px-4 md:px-16 py-8 md:py-12">
++        <div className="w-full mx-auto">
++          <DrivePlayer src={driveSrc} />
++        </div>
++      </section>
++    );
++  }
++
++  return <EmbeddedVideoSection videoUrl={videoUrl} />;
++}
++
++function EmbeddedVideoSection({ videoUrl }: ProjectVideoSectionProps) {
+   const { platform, id } = videoUrl ? parseVideo(videoUrl) : { platform: null, id: null };
+ 
+   const containerRef = useRef<HTMLDivElement>(null);
+diff --git a/src/components/StyleframeSection.tsx b/src/components/StyleframeSection.tsx
+index 4a35f2f..a03a8cc 100644
+--- a/src/components/StyleframeSection.tsx
++++ b/src/components/StyleframeSection.tsx
+@@ -1,6 +1,8 @@
+ // src/components/StyleframesSection.tsx
+ import Image from "next/image";
+ import AutoLoopClip from "./AutoLoopClip";
++import DriveLoopClip from "./DriveLoopClip";
++import { getDriveSrcFromUrl } from "@/lib/video";
+ 
+ interface ImageFrame {
+   url: string;
+@@ -31,7 +33,8 @@ export default function StyleframesSection({ styleframes, highlightClips, videoU
+   const hasManualClips = highlightClips && highlightClips.length > 0;
+   const hasManualImages = !hasManualClips && styleframes && styleframes.length > 0;
+   const youtubeId = getYoutubeId(videoUrl);
+-  const canAutoLoop = !hasManualClips && !hasManualImages && youtubeId;
++  const driveSrc = getDriveSrcFromUrl(videoUrl);
++  const canAutoLoop = !hasManualClips && !hasManualImages && (youtubeId || driveSrc);
+ 
+   if (!hasManualClips && !hasManualImages && !canAutoLoop) return null;
+ 
+@@ -59,8 +62,9 @@ export default function StyleframesSection({ styleframes, highlightClips, videoU
+             </div>
+           ))}
+ 
+-        {/* Prioritas 3: auto-loop dari video YouTube di beberapa timestamp */}
+-        {canAutoLoop && AUTO_LOOP_FRACTIONS.map((fraction, i) => <AutoLoopClip key={i} videoId={youtubeId!} startFraction={fraction} loopDuration={3} />)}
++        {/* Prioritas 3: auto-loop dari video utama di beberapa timestamp (Drive atau YouTube) */}
++        {canAutoLoop && driveSrc && AUTO_LOOP_FRACTIONS.map((fraction, i) => <DriveLoopClip key={i} src={driveSrc} startFraction={fraction} loopDuration={3} />)}
++        {canAutoLoop && !driveSrc && youtubeId && AUTO_LOOP_FRACTIONS.map((fraction, i) => <AutoLoopClip key={i} videoId={youtubeId} startFraction={fraction} loopDuration={3} />)}
+       </div>
+     </section>
+   );
+diff --git a/src/lib/video.ts b/src/lib/video.ts
+new file mode 100644
+index 0000000..858df02
+--- /dev/null
++++ b/src/lib/video.ts
+@@ -0,0 +1,36 @@
++// src/lib/video.ts
++
++/**
++ * Ambil file ID dari berbagai format link Google Drive:
++ *  - https://drive.google.com/file/d/FILE_ID/view?usp=sharing
++ *  - https://drive.google.com/open?id=FILE_ID
++ *  - https://drive.google.com/uc?export=download&id=FILE_ID
++ *  - https://drive.usercontent.google.com/download?id=FILE_ID
++ */
++export function getDriveId(url?: string | null): string | null {
++  if (!url) return null;
++  if (!/drive\.google\.com|drive\.usercontent\.google\.com|docs\.google\.com/.test(url)) return null;
++
++  const filePath = url.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
++  if (filePath) return filePath[1];
++
++  const idParam = url.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
++  if (idParam) return idParam[1];
++
++  return null;
++}
++
++/**
++ * URL stream langsung (tanpa UI Drive / watermark) untuk dipakai di <video src>.
++ * confirm=t melewati halaman "virus scan" untuk file besar.
++ * Syarat: file di Drive harus di-share "Anyone with the link" (Viewer).
++ */
++export function getDriveVideoSrc(id: string): string {
++  return `https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t`;
++}
++
++/** Shortcut: dari link apa pun -> URL stream, atau null kalau bukan link Drive. */
++export function getDriveSrcFromUrl(url?: string | null): string | null {
++  const id = getDriveId(url);
++  return id ? getDriveVideoSrc(id) : null;
++}
+diff --git a/src/sanity/schemaTypes/project.ts b/src/sanity/schemaTypes/project.ts
+index c0c8ddb..8bf82c9 100644
+--- a/src/sanity/schemaTypes/project.ts
++++ b/src/sanity/schemaTypes/project.ts
+@@ -37,7 +37,8 @@ export default {
+     },
+     {
+       name: "videoUrl",
+-      title: "Link Video (YouTube/Vimeo)",
++      title: "Link Video (Google Drive / YouTube / Vimeo)",
++      description: "Disarankan Google Drive: tanpa watermark & tombol YouTube. Share file sebagai 'Anyone with the link', lalu tempel link-nya (format .../file/d/ID/view).",
+       type: "url",
+       validation: (Rule: any) => Rule.required(),
+     },
+-- 
+2.43.0
+
